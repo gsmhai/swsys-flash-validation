@@ -1,0 +1,27 @@
+#Build using the host tools.
+env = Environment(BINDIR = bin)
+Export('env')
+SConscript ('flashval.scons', exports='env', variant_dir='libs/host', duplicate = 0)
+
+#Build using Linaro 32bit tools.
+path = ["/prj/qct/corebsp_labdata_0002/flashval/arm_build_tools/gcc-arm-10.3-2021.07-x86_64-arm-none-linux-gnueabihf/bin/", '/bin', "/usr/bin"]
+env = Environment(BINDIR = bin, ENV = {'PATH' : path}, CC = 'arm-none-linux-gnueabihf-gcc')
+SConscript ('flashval.scons', exports='env', variant_dir='libs/LE/aarch32', duplicate = 0)
+
+#Build using Linaro 64bit tools.
+path = ["/prj/qct/corebsp_labdata_0002/flashval/arm_build_tools/gcc-arm-10.3-2021.07-x86_64-aarch64-none-linux-gnu/bin/", '/bin', "/usr/bin"]
+env = Environment(BINDIR = bin, ENV = {'PATH' : path}, CC = 'aarch64-none-linux-gnu-gcc')
+SConscript ('flashval.scons', exports='env', variant_dir='libs/LE/aarch64', duplicate = 0)
+
+# Test counts/tallys the number of reads/writes done to storage.
+# This python script will check the read() and write() APIs are not called directly.
+check_read_write=env.Command ('check_read_write', '', 'python tools/storage_test_readwrite_check.py')
+env.AlwaysBuild(check_read_write)
+
+# Make sure the version information in the Python and C files match
+check_version=env.Command ('check_version', '', 'python tools/version.py')
+env.AlwaysBuild(check_version)
+
+#Build android binaries
+ndk_bins=env.Command ('android_bins', '', 'bash ./make_android_bin.sh')
+env.AlwaysBuild(ndk_bins)

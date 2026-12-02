@@ -1,0 +1,13 @@
+.//obj/local/arm64-v8a/objs/flashval/frame/device_state.o: \
+  frame/device_state.c frame/fv_frame.h frame/fv_comdef.h frame/fv_log.h \
+  frame/device_state_ufs.h frame/device_state_sd.h
+
+frame/fv_frame.h:
+
+frame/fv_comdef.h:
+
+frame/fv_log.h:
+
+frame/device_state_ufs.h:
+
+frame/device_state_sd.h:

@@ -1,0 +1,70 @@
+process version,1.5.4
+report version,1.9
+report format,csv
+build type,LE
+baseband,
+product model,qcm6490
+serialno,"1593490636
+
+"
+build description,
+uname,Linux qcm6490 6.6.13 #1 SMP PREEMPT Fri Feb 23 13:36:42 UTC 2024 aarch64 aarch64 aarch64 GNU/Linux
+board temperature,TEMPERATURE_UNKNOWN1
+boot device,ufs
+flash vendor,MICRON
+flash model,MT256GARAT4U313Q
+flash rev,0104
+main partition size GiB,224.2578125
+date,2024-03-05_214032
+soc model,"Qualcomm Technologies, Inc. qcm6490-addons IDP platform v1.0"
+soc serial,1593490636
+hardware platform,UNKNOWN
+total seconds elapsed,26892.209232
+result,PASS
+test_id,result_id,version,description,units,minimum,maximum,value,stdev,num_samples,test_ran,duration_sec,status
+0,0.1,1.0,Check if tests started with no storage error. Failure on this test indicate errors on storage part before starting the test.,none,0.000000,0.000000,0.000000,,0,Yes,0.000019,PASS
+0,0.2,1.0,Check if tests started with no storage error. Failure on this test indicate errors on storage part before starting the test.,none,0.000000,0.000000,0.000000,,0,Yes,0.000019,PASS
+1,1.1,1.4,Do RPMB operations with regular IO,Runs,100.000000,,100.000000,,1,Yes,1907.229586,PASS
+2,2.1,1.1,Clock scale from high to low,Transitions,1000.000000,,1001.000000,,1,Yes,321.607895,PASS
+2,2.2,1.1,Clock scale from low to high,Transitions,1000.000000,,1000.000000,,1,Yes,321.607895,PASS
+3,3.1,1.1,Verify in and out of clock gating,Transitions,500.000000,,500.000000,,1,Yes,160.407969,PASS
+4,4.1,1.1,Verify in and out of suspend,Transitions,100.000000,,100.000000,,1,Yes,242.176173,PASS
+5,5.1,1.2,Sequential Write 4MByte,MBps,3.000000,,255.487183,20.337791,3,Yes,8015.240187,PASS
+5,5.2,1.2,Sequential Read 4MByte,MBps,4.000000,,1067.212646,2.634832,3,Yes,8015.240187,PASS
+5,5.3,1.2,Sequential Read 64KByte,MBps,1.000000,,862.579834,10.401321,3,Yes,8015.240187,PASS
+5,5.4,1.2,Random Read 64KByte,MBps,0.500000,,451.292206,2.009472,3,Yes,8015.240187,PASS
+5,5.5,1.2,Random Read 4KByte,IOPS,50.000000,,13783.266602,42.691021,3,Yes,8015.240187,PASS
+5,5.6,1.2,Random Write 64KByte,MBps,0.250000,,81.681259,16.838198,3,Yes,8015.240187,PASS
+5,5.7,1.2,Random Write 4KByte,IOPS,50.000000,,7483.167969,264.329773,3,Yes,8015.240187,PASS
+5,5.8,1.2,Mixed block size read,MBps,1.000000,,99.756882,7.243799,3,Yes,8015.240187,PASS
+5,5.9,1.2,Mixed block size write,MBps,0.500000,,37.786697,2.743863,3,Yes,8015.240187,PASS
+6,6.1,1.1,Number of times the SBL partition was read,iterations,100000.000000,0.000000,100000.000000,,1,Yes,828.512000,PASS
+6,6.2,1.1,Total number of MBytes read from SBL partition,MBytes,390.625000,0.000000,352032.968750,,1,Yes,828.512000,PASS
+6,6.3,1.1,Average read MBps for re-read SBL,MBps,1.000000,0.000000,688.754456,,1,Yes,828.512000,PASS
+7,7.1,1.1,Number of times the Linux boot partition was read,iterations,100000.000000,0.000000,100000.000000,,1,Yes,2922.428352,PASS
+7,7.2,1.1,Total number of MBytes read from linux boot partition,MBytes,390.625000,0.000000,1600000.000000,,1,Yes,2922.428352,PASS
+7,7.3,1.1,Average read MBps for re-read linux boot,MBps,1.000000,0.000000,772.701172,,1,Yes,2922.428352,PASS
+8,8.1,1.1,Number of discard ioctl issued on qboot,Count,1000.000000,0.000000,1000.000000,,1,Yes,47.238869,PASS
+8,8.2,1.1,Number of Megabytes discarded on qboot,MBytes,4.000000,0.000000,3519.000000,,1,Yes,47.238869,PASS
+8,8.3,1.1,Throughput of the discard operation on qboot,MBps,4.000000,0.000000,908.662048,,1,Yes,47.238869,PASS
+8,8.4,1.1,Throughput of the write operation on qboot,MBps,1.000000,0.000000,193.662674,,1,Yes,47.238869,PASS
+8,8.5,1.1,Throughput of the read after write operation on qboot,MBps,4.000000,0.000000,826.102234,,1,Yes,47.238869,PASS
+8,8.6,1.1,Throughput of the read after discard operation on qboot,MBps,4.000000,0.000000,910.724731,,1,Yes,47.238869,PASS
+8,8.7,1.1,Number of times plain discard IOCTL was used on qboot. Non zero means Secure Discard failed,MBps,0.000000,0.000000,1000.000000,,1,Yes,47.238869,PASS
+9,9.1,1.1,Number of discard ioctl issued on fsg,Count,10000.000000,0.000000,10000.000000,,1,Yes,308.793524,PASS
+9,9.2,1.1,Number of Megabytes discarded on fsg,MBytes,4.000000,0.000000,30000.000000,,1,Yes,308.793524,PASS
+9,9.3,1.1,Throughput of the discard operation on fsg,MBps,4.000000,0.000000,545.024292,,1,Yes,308.793524,PASS
+9,9.4,1.1,Throughput of the write operation on fsg,MBps,1.000000,0.000000,621.758911,,1,Yes,308.793524,PASS
+9,9.5,1.1,Throughput of the read after write operation on fsg,MBps,4.000000,0.000000,834.565613,,1,Yes,308.793524,PASS
+9,9.6,1.1,Throughput of the read after discard operation on fsg,MBps,4.000000,0.000000,874.527466,,1,Yes,308.793524,PASS
+9,9.7,1.1,Number of times plain discard IOCTL was used on fsg. Non zero means Secure Discard failed,MBps,0.000000,0.000000,10000.000000,,1,Yes,308.793524,PASS
+10,10.1,1.0,Clock scale from high to low with writes,Transitions,1000.000000,,1001.000000,,1,Yes,245.670338,PASS
+10,10.2,1.0,Clock scale from low to high with writes,Transitions,1000.000000,,1000.000000,,1,Yes,245.670338,PASS
+11,11.1,1.0,Highest 1 second write performance,MiBps,10.000000,0.000000,534.520813,,1,Yes,5281.063584,PASS
+11,11.2,1.0,Time to first 30% drop in performance,seconds,0.000000,0.000000,11.000037,,1,Yes,5281.063584,PASS
+11,11.3,1.0,Data written before first 30% drop in performance,Bytes,0.000000,0.000000,3082813440.000000,,1,Yes,5281.063584,PASS
+11,11.4,1.0,Highest exponential moving average throughput,MiBps,10.000000,0.000000,509.313690,,1,Yes,5281.063584,PASS
+11,11.5,1.0,Lowest throughput for 1 second window,MiBps,4.000000,0.000000,16.003153,,1,Yes,5281.063584,PASS
+11,11.6,1.0,Amount of data written for write booster test.,GiBytes,1.000000,0.000000,506.082031,,1,Yes,5281.063584,PASS
+11,11.7,1.0,Amount of data read in 180 seconds after file removal,GiBytes,1.000000,0.000000,171.800781,,1,Yes,5281.063584,PASS
+p4,4.1,1.0,Reboot the device through shell reboot command,Iterations,100,,100,0,0,Yes,6427.603955,PASS

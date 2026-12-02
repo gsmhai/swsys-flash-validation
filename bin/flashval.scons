@@ -1,0 +1,32 @@
+Import ('env')
+env_flashval = env.Clone()
+
+env_flashval.Append(CCFLAGS=['-g', '-Wall', '-Werror', '-Wsign-compare', '-Wunused-parameter', '-Wtype-limits', '-Wimplicit-function-declaration', '-D_GNU_SOURCE'], LINKFLAGS=['--static'])
+
+def generate_executables (env_local):
+    # Generate the executable.
+    main_mt_src = ['frame/main.c',
+                   'frame/device_state.c',
+                   'frame/device_state_ufs.c',
+                   'frame/device_state_sd.c',
+                   'frame/io_sum.c',
+                   'frame/fv_barrier.c',
+                   'frame/fv_multithread_rw.c',
+                   'frame/tests/clock_gating_verify.c',
+                   'frame/tests/clock_scaling_verify.c',
+                   'frame/tests/clock_scaling_writes.c',
+                   'frame/tests/discard_ioctl.c',
+                   'frame/tests/read_disturb_boot.c',
+                   'frame/tests/rpmb_concurrency.c',
+                   'frame/tests/storage_bench_mt.c',
+                   'frame/tests/suspend_verify.c',
+                   'frame/tests/template_test.c',
+                   'frame/tests/writeb_unmap_read.c',
+                   ]
+
+    env_local.Program('flashval', main_mt_src, LIBS=['pthread', 'm'], CPPPATH='frame/')
+
+    fill_disk_src = ['frame/main_fill_disk.c']
+    env_local.Program('fill_disk', fill_disk_src, CPPPATH='frame/')
+
+generate_executables(env_flashval)

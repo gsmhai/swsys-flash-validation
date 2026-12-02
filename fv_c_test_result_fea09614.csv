@@ -1,0 +1,46 @@
+version,description,test_id,result_id,units,minimum,maximum,value,stdev,num_samples,test_ran,duration_sec,status
+1.0,Check if tests started with no storage error. Failure on this test indicate errors on storage part before starting the test.,0,0.1,none,0.000000,0.000000,0.000000,,0,1,0.000105,PASS
+1.0,Check if tests started with no storage error. Failure on this test indicate errors on storage part before starting the test.,0,0.2,none,0.000000,0.000000,0.000000,,0,1,0.000105,PASS
+1.4,Do RPMB operations with regular IO,1,1.1,Runs,100.000000,,-1.000000,,0,1,0.000087,SKIPED
+1.1,Clock scale from high to low,2,2.1,Transitions,1000.000000,,-1.000000,,0,0,0.000104,SKIPED
+1.1,Clock scale from low to high,2,2.2,Transitions,1000.000000,,-1.000000,,0,0,0.000104,SKIPED
+1.1,Verify in and out of clock gating,3,3.1,Transitions,500.000000,,500.000000,,1,1,307.948592,PASS
+1.1,Verify in and out of suspend,4,4.1,Transitions,100.000000,,100.000000,,1,1,861.503572,PASS
+1.2,Sequential Write 4MByte,5,5.1,MBps,3.000000,,121.180809,1.533660,3,1,196.342303,PASS
+1.2,Sequential Read 4MByte,5,5.2,MBps,4.000000,,314.689880,0.119172,3,1,196.342303,PASS
+1.2,Sequential Read 64KByte,5,5.3,MBps,1.000000,,194.908936,1.200284,3,1,196.342303,PASS
+1.2,Random Read 64KByte,5,5.4,MBps,0.500000,,192.522278,0.180800,3,1,196.342303,PASS
+1.2,Random Read 4KByte,5,5.5,IOPS,50.000000,,11748.937500,48.783691,3,1,196.342303,PASS
+1.2,Random Write 64KByte,5,5.6,MBps,0.250000,,85.361435,5.725641,3,1,196.342303,PASS
+1.2,Random Write 4KByte,5,5.7,IOPS,50.000000,,4501.483887,107.660950,3,1,196.342303,PASS
+1.2,Mixed block size read,5,5.8,MBps,1.000000,,80.795784,3.379169,3,1,196.342303,PASS
+1.2,Mixed block size write,5,5.9,MBps,0.500000,,31.011648,1.019515,3,1,196.342303,PASS
+1.1,Number of times the SBL partition was read,6,6.1,iterations,100000.000000,0.000000,100000.000000,,1,1,1567.744354,PASS
+1.1,Total number of MBytes read from SBL partition,6,6.2,MBytes,390.625000,0.000000,350000.000000,,1,1,1567.744354,PASS
+1.1,Average read MBps for re-read SBL,6,6.3,MBps,1.000000,0.000000,292.204163,,1,1,1567.744354,PASS
+1.1,Number of times the Linux boot partition was read,7,7.1,iterations,100000.000000,0.000000,100000.000000,,1,1,12412.522601,PASS
+1.1,Total number of MBytes read from linux boot partition,7,7.2,MBytes,390.625000,0.000000,1600000.000000,,1,1,12412.522601,PASS
+1.1,Average read MBps for re-read linux boot,7,7.3,MBps,1.000000,0.000000,154.939041,,1,1,12412.522601,PASS
+1.1,Number of discard ioctl issued on qboot,8,8.1,Count,1000.000000,0.000000,-1.000000,,0,0,0.000109,SKIPED
+1.1,Number of Megabytes discarded on qboot,8,8.2,MBytes,4.000000,0.000000,-1.000000,,0,0,0.000109,SKIPED
+1.1,Throughput of the discard operation on qboot,8,8.3,MBps,4.000000,0.000000,-1.000000,,0,0,0.000109,SKIPED
+1.1,Throughput of the write operation on qboot,8,8.4,MBps,1.000000,0.000000,-1.000000,,0,0,0.000109,SKIPED
+1.1,Throughput of the read after write operation on qboot,8,8.5,MBps,4.000000,0.000000,-1.000000,,0,0,0.000109,SKIPED
+1.1,Throughput of the read after discard operation on qboot,8,8.6,MBps,4.000000,0.000000,-1.000000,,0,0,0.000109,SKIPED
+1.1,Number of times plain discard IOCTL was used on qboot. Non zero means Secure Discard failed,8,8.7,MBps,0.000000,0.000000,-1.000000,,0,0,0.000109,SKIPED
+1.1,Number of discard ioctl issued on fsg,9,9.1,Count,10000.000000,0.000000,10000.000000,,1,1,1321.137762,PASS
+1.1,Number of Megabytes discarded on fsg,9,9.2,MBytes,4.000000,0.000000,40000.000000,,1,1,1321.137762,PASS
+1.1,Throughput of the discard operation on fsg,9,9.3,MBps,4.000000,0.000000,918.613892,,1,1,1321.137762,PASS
+1.1,Throughput of the write operation on fsg,9,9.4,MBps,1.000000,0.000000,127.589005,,1,1,1321.137762,PASS
+1.1,Throughput of the read after write operation on fsg,9,9.5,MBps,4.000000,0.000000,294.569916,,1,1,1321.137762,PASS
+1.1,Throughput of the read after discard operation on fsg,9,9.6,MBps,4.000000,0.000000,311.586853,,1,1,1321.137762,PASS
+1.1,Number of times plain discard IOCTL was used on fsg. Non zero means Secure Discard failed,9,9.7,MBps,0.000000,0.000000,0.000000,,1,1,1321.137762,PASS
+1.0,Clock scale from high to low with writes,10,10.1,Transitions,1000.000000,,-1.000000,,0,0,0.000070,SKIPED
+1.0,Clock scale from low to high with writes,10,10.2,Transitions,1000.000000,,-1.000000,,0,0,0.000070,SKIPED
+1.0,Highest 1 second write performance,11,11.1,MiBps,10.000000,0.000000,0.000000,,0,1,0.000078,SKIPED
+1.0,Time to first 30% drop in performance,11,11.2,seconds,0.000000,0.000000,0.000000,,0,1,0.000078,SKIPED
+1.0,Data written before first 30% drop in performance,11,11.3,Bytes,0.000000,0.000000,0.000000,,0,1,0.000078,SKIPED
+1.0,Highest exponential moving average throughput,11,11.4,MiBps,10.000000,0.000000,0.000000,,0,1,0.000078,SKIPED
+1.0,Lowest throughput for 1 second window,11,11.5,MiBps,4.000000,0.000000,0.000000,,0,1,0.000078,SKIPED
+1.0,Amount of data written for write booster test.,11,11.6,GiBytes,1.000000,0.000000,0.000000,,0,1,0.000078,SKIPED
+1.0,Amount of data read in 180 seconds after file removal,11,11.7,GiBytes,1.000000,0.000000,0.000000,,0,1,0.000078,SKIPED

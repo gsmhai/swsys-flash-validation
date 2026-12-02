@@ -1,0 +1,2 @@
+# Call the sconscript files:
+SConscript ('main.scons')
