@@ -9,6 +9,7 @@ LOCAL_SRC_FILES         += frame/main.c
 LOCAL_SRC_FILES         += frame/device_state.c
 LOCAL_SRC_FILES         += frame/device_state_ufs.c
 LOCAL_SRC_FILES         += frame/device_state_sd.c
+LOCAL_SRC_FILES         += frame/device_state_nvme.c
 LOCAL_SRC_FILES         += frame/io_sum.c
 LOCAL_SRC_FILES         += frame/fv_barrier.c
 LOCAL_SRC_FILES         += frame/fv_multithread_rw.c

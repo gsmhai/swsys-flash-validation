@@ -84,7 +84,9 @@ class RebootCommand(basetest.BaseTest):
         adb.mount_quirks()
 
         time.sleep(1)
+        adb.exception_on_command(False)
         out = adb.flash_error()
+        adb.exception_on_command(True)
         if '1' in out:
             logging.error("Flash error detected during reboot")
             raise RuntimeError

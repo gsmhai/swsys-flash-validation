@@ -75,7 +75,12 @@ class RebootActivityManager(basetest.BaseTest):
 
             logging.info('Reset try {0}/{1}'.format(reset_count, reset_max))
             self.adb.root()
+
+            # A reboot tears down the activity service / adbd, so a non-zero return
+            # or "Broken pipe" from the trigger command is expected, not a failure.
+            adb.exception_on_command(False)
             res, out = adb.shell('am start -a android.intent.action.REBOOT --ez KEY_CONFIRM true')
+            adb.exception_on_command(True)
 
             #wait for the device to go away.
             start_time = datetime.datetime.now()
@@ -102,6 +107,8 @@ class RebootActivityManager(basetest.BaseTest):
             reset_count = reset_count + 1
 
         adb.wait_for_ui()
+
+        adb.mount_quirks()
 
         adb.exception_on_command(False)
         out = adb.flash_error()

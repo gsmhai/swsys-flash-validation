@@ -8,6 +8,7 @@ import time
 import os
 import re
 import traceback
+import fv_ufs_eqtr
 
 def fv_c_spawn_func(adb, target_path, flashval_args):
     logging.info("Started thread for Flash Validation C test.")
@@ -95,6 +96,17 @@ class FVCtest(basetest.BaseTest):
             os.system("plink -no-antispoof root@{0} -pw test0000 mount -o remount,rw /".format(adb.ip_address))
             os.system("plink -no-antispoof root@{0} -pw test0000 chmod +x {1}".format(adb.ip_address, fv_path))
 
+        lsufs_src = '{0}/../tools/lsufs/lsufs'.format(script_path)
+        lsufs_dst = '{0}/lsufs'.format(test_dir)
+        adb.push(lsufs_src, lsufs_dst)
+        if (self.build_type != 'LC'):
+            adb.shell('chmod 777 {0}'.format(lsufs_dst))
+        logging.info("pushed lsufs to {0}".format(lsufs_dst))
+
+        if (self.build_type != 'LC') and adb.get_bootdevice_type() == 'ufs':
+            if fv_ufs_eqtr.eqtr_is_supported(adb, test_dir):
+                fv_ufs_eqtr.eqtr_run_retrain(adb, test_dir)
+
         # Verify the version running on target matches the host version.
         bin_version = fv_c_get_version(adb, test_dir)
         host_version = self.fv.metadata.process_version
@@ -180,18 +192,28 @@ class FVCtest(basetest.BaseTest):
             # If it reached here, means the application flashval already
             # ran. Check if it is still running.
             adb.exception_on_command(False)
-            if (self.build_type != 'LC'):
-                res, out = adb.shell('ps')
-            else:
-               res, out = adb.run_command_line_LC('ps')
+            ps_out_file = "{0}/ps_out_file.txt".format(test_dir)
 
-            if "flashval" not in out:
-                logging.info('Flash validation process not found executing on target, will check {0} more.' .format(retry_times))
-                retry_times -= 1;
+            if (self.build_type != 'LC'):
+                adb.shell("ps > {}".format(ps_out_file))
+                res, out = adb.shell("grep flashval {}".format(ps_out_file))
+                not_found = not out or ("flashval" not in out)
+                adb.shell("rm -f {}".format(ps_out_file))
+
+            else:
+                res, out = adb.run_command_line_LC('ps')
+                not_found = ("flashval" not in out)
+
+            if not_found:
+                logging.info('Flash validation process not found executing on target, will check {} more.'.format(retry_times))
+                retry_times -= 1
+
                 if retry_times == 0:
                     break
+
                 time.sleep(1)
-                continue
+                continue                
+
             adb.exception_on_command(True)
 
             try:

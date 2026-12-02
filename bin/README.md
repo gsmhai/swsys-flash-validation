@@ -53,8 +53,14 @@ Some of the tests are:
   time for the device to flush the write booster buffer. The write-relax
   cycle is repeated many times. The log output will print the throughput
   over time on a csv/table format.
+- Eye Monitor test: Plot the eye diagrams for the UFS host contoller side and
+  part side. The margin of the eye diagrams should conform to the criteria.
 - Reboot test [Python]: Reboot the device and make sure the driver does not
   report errors.
+
+Python Version Requirements
+---------------------------
+Flashval requires Python 3.9 or later to run
 
 How to use
 ----------
@@ -208,6 +214,18 @@ Flash Validation on Linux Chrome (LC)
    Note: In LC we don't have separate partition to store FSG file so we are storing FSG in eMMC boot
    partition.
 
+Requirements for the eye monitor test
+------------------------------------
+
+1. To run this test, you must have Python 3.9 or a later version.
+2. Install the following libraries:
+    ```
+    python -m pip install matplotlib
+
+    python -m pip install pandas
+    
+    python -m pip install seaborn
+    ```
 
 Getting Linaro Toolchain
 ------------------------

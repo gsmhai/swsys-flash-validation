@@ -5,28 +5,29 @@
  */
 
 /*===========================================================================
-
-                        EDIT HISTORY FOR MODULE
-
-  This section contains comments describing changes made to the module.
-  Notice that changes are listed in reverse chronological order.
-
-  $Header: $
-  $DateTime: $
-  $Author: $
-
-when         who   what, where, why
-----------   ---   ---------------------------------------------------------
-2020-10-06   wek   Add method to get the write booster size.
-2016-06-15   wek   Add methods to get different device properties.
-2016-06-10   wek   Make simple fast random functions available.
-2016-06-09   wek   Basic implementation to get UFS Clock gating status.
-2016-06-09   wek   Enable getting the runtime status for UFS.
-2016-06-09   wek   Read the available space from disk for max file size.
-2016-06-08   wek   Lay down a function to get the UFS speed.
-2016-06-03   wek   Yet another test framework.
-
-===========================================================================*/
+ *
+ * EDIT HISTORY FOR MODULE
+ *
+ * This section contains comments describing changes made to the module.
+ * Notice that changes are listed in reverse chronological order.
+ *
+ * $Header: $
+ * $DateTime: $
+ * $Author: $
+ *
+ * when         who   what, where, why
+ * ----------   ---   ---------------------------------------------------------
+ * 2020-10-06   wek   Add method to get the write booster size.
+ * 2016-06-15   wek   Add methods to get different device properties.
+ * 2016-06-10   wek   Make simple fast random functions available.
+ * 2016-06-09   wek   Basic implementation to get UFS Clock gating status.
+ * 2016-06-09   wek   Enable getting the runtime status for UFS.
+ * 2016-06-09   wek   Read the available space from disk for max file size.
+ * 2016-06-08   wek   Lay down a function to get the UFS speed.
+ * 2016-06-03   wek   Yet another test framework.
+ *
+ * ===========================================================================
+ */
 
 #ifndef __FV_FRAME_H__
 #define __FV_FRAME_H__
@@ -37,24 +38,23 @@ when         who   what, where, why
 #include <unistd.h>
 #include "fv_comdef.h"
 
-#define ALIGNMENT_SIZE   4096
-#define PARTITION_BY_NAME_LENGTH  64
-#define DISK_PATH_LENGTH  64
-const char * fv_workdir(void);
+#define ALIGNMENT_SIZE 4096
+#define PARTITION_BY_NAME_LENGTH 64
+#define DISK_PATH_LENGTH 64
+const char *fv_workdir(void);
 
-#define PARTITION_BY_NAME_PATH     "/dev/block/bootdevice/by-name/"
-#define PARTITION_BY_PART_LABEL    "/dev/disk/by-partlabel/"
-#define SYS_BLOCK_PATH     "/sys/block/"
+#define PARTITION_BY_NAME_PATH "/dev/block/bootdevice/by-name/"
+#define PARTITION_BY_NAME_PATH_NVME "/dev/block/by-name/"
+#define PARTITION_BY_PART_LABEL "/dev/disk/by-partlabel/"
+#define SYS_BLOCK_PATH "/sys/block/"
 #ifdef __ANDROID__
-#define DEV_DISK_PATH     "/dev/block/"
+#define DEV_DISK_PATH "/dev/block/"
 #elif __gnu_linux__ /* Not android, LE device*/
-#define DEV_DISK_PATH     "/dev/"
+#define DEV_DISK_PATH "/dev/"
 #endif
 
-
-
 /* Returns the path to a file to read/write. */
-const char * fv_workfile(void);
+const char *fv_workfile(void);
 /* Available space in the file system. */
 off64_t fv_available_space_bytes(void);
 
@@ -62,11 +62,11 @@ off64_t fv_available_space_bytes(void);
  *
  * @param error message to print.
  */
-void log_errno (const char * message);
-
+void log_errno(const char *message);
 
 /* Get the clock rate as level. 0 is the lowest level, 1 typically the
- * highest*/
+ * highest
+ */
 int get_clk_rate(void);
 
 /* Get the runtime status, if suspended or active. */
@@ -100,17 +100,17 @@ const void *get_4MB_pattern(void);
 /* Gets a 4MB size scratch buffer. */
 void *get_4MB_scratch_buffer(void);
 
-enum bootdevice_type
-{
-  BOOTDEVICE_UNKNOWN, /* Temporary, to know we need to probe. */
-  BOOTDEVICE_UFS,
-  BOOTDEVICE_EMMC,
-  BOOTDEVICE_SIMULATED,
-  BOOTDEVICE_MAX, /* Max value of ENUM, always at the end.*/
+enum bootdevice_type {
+	BOOTDEVICE_UNKNOWN, /* Temporary, to know we need to probe. */
+	BOOTDEVICE_UFS,
+	BOOTDEVICE_EMMC,
+	BOOTDEVICE_NVME,
+	BOOTDEVICE_SIMULATED,
+	BOOTDEVICE_MAX, /* Max value of ENUM, always at the end.*/
 };
 
 /* Gets the boot device type. */
-enum bootdevice_type get_device_type (void);
+enum bootdevice_type get_device_type(void);
 
 /* Returns 0 if RPMB is provisioned, -1 if not. */
 int rpmb_check_provisioned(void);
@@ -119,15 +119,17 @@ int rpmb_check_provisioned(void);
 int rpmb_provision_test_key(void);
 
 /* Try the different options for the sample app, searching for a valid
- * and working version. */
+ * and working version.
+ */
 int rpmb_search_sample_app(void);
 
 /* Run the RPMB Sample app to do some IO operations. */
 int rpmb_run_sample_app(void);
 
 /* Initialize the structure to hold device properties (getprop).
- * Must be called before any device_properties_* functions. */
-int device_properties_init (void);
+ * Must be called before any device_properties_* functions.
+ */
+int device_properties_init(void);
 
 /* Get the string for the boot device.
  *
@@ -174,14 +176,21 @@ int device_get_flash_error_cnt(uint64 *pa_err_cnt, uint64 *dl_err_cnt,
 /* Get the PHY BER threshold exceeded from UFS driver */
 int device_get_flash_ber_exceeded(uint8 *ber_th_exceeded);
 
+/* Read the UFS error history. */
+int device_read_err_hist(void);
+
+/* Read PA_TFS_FECErrorCount after each test for both local and peer ends. */
+int device_get_pa_tfs_fec_error_count(uint64 *local_fec_err_cnt,
+                                      uint64 *peer_fec_err_cnt);
+
 /* Reads the data in the given path into the buffer. */
-int read_file (const char *path, char *buffer, size_t size);
+int read_file(const char *path, char *buffer, size_t size);
 
 /* Writes the data in the buffer to the given path. */
-int write_file (const char *path, char *buffer, size_t size);
+int write_file(const char *path, char *buffer, size_t size);
 
 /* Writes the data to the given path, and confirms the data is written successfully */
-int write_file_and_verify (const char *path, char *data, size_t size);
+int write_file_and_verify(const char *path, char *data, size_t size);
 
 /* Checks the list of paths for a valid/existent entry.
  *
@@ -198,12 +207,11 @@ int check_clkgate_support(void);
 /* Check if runtime suspend/resume operation is supported on target*/
 int check_runtime_pm_enable(void);
 
-enum fv_platform_t
-{
-  FV_LINUX_ALL,    /* Run all the test cases */
-  FV_LINUX_CHROME, /* Linux Chrome does not support Clock scaling or RPMB */
-  FV_LINUX_QLI,    /* QLI Targets */
-  FV_PLATFORM_MAX,
+enum fv_platform_t {
+	FV_LINUX_ALL,    /* Run all the test cases */
+	FV_LINUX_CHROME, /* Linux Chrome does not support Clock scaling or RPMB */
+	FV_LINUX_QLI,    /* QLI Targets */
+	FV_PLATFORM_MAX,
 };
 
 /* Set architecture */

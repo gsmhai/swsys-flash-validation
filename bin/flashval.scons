@@ -9,6 +9,7 @@ def generate_executables (env_local):
                    'frame/device_state.c',
                    'frame/device_state_ufs.c',
                    'frame/device_state_sd.c',
+                   'frame/device_state_nvme.c',
                    'frame/io_sum.c',
                    'frame/fv_barrier.c',
                    'frame/fv_multithread_rw.c',

@@ -125,6 +125,7 @@ class FactoryResetTest(basetest.BaseTest):
         # Wait for 30 minutes after factory reset. We have seen low end
         # devices take more than 10 minutes to boot after factory reset.
         adb.wait_for_ui(max_seconds = 30 * 60)
+        adb.mount_quirks()
 
         adb.exception_on_command(False)
         out = adb.flash_error()

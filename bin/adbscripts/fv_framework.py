@@ -12,6 +12,7 @@ import errno
 import fv_reboot_cmd
 import re
 import fv_ufs_eom
+import importlib.util
 
 def mkdir_try(path):
     try:
@@ -21,7 +22,7 @@ def mkdir_try(path):
             raise
 
 class DeviceMetadata(object):
-    process_version = '1.7.0'
+    process_version = '1.7.9'
     report_version = '1.9'
     report_format = 'csv'
     baseband = 'UNKNOWN' #APQ/MSM
@@ -104,10 +105,10 @@ class DeviceMetadata(object):
                 self.serialno = self.soc_serial
 
         self.main_partition_size_gb = "{0}".format(adb.flash_main_partition_size() / (1024.0*1024.0*1024.0))
-        adb.exception_on_command (True)
-        if(self.build == 'LE' or self.build == 'LC'):
+        if self.build != 'LA':
             self.data_partition_name, self.fs_size = adb.data_partition()
             self.data_partition_size_blocks = "{0}".format(adb.data_partition_size(self.data_partition_name))
+        adb.exception_on_command (True)
         return
 
 class FVFrame(object):
@@ -255,6 +256,12 @@ def run(serial = None, output_dir = 'out', log_level=logging.DEBUG, ip_address =
     else:
         adb = Adb(serial, ip_address, Flashval_LC)
 
+    if adb.get_bootdevice_type() == 'ufs':
+        for lib in ("pandas", "seaborn", "matplotlib"):
+            if importlib.util.find_spec(lib) is None:
+                logging.error(f"Missing required library: {lib}")
+                return
+
     fv = FVFrame(adb, start_time, output_dir, keep_run, QLI_target, test_path)
     fv.add_test(fv_c_test.FVCtest(fv, QLI_target, test_path))
     fv.add_test(fv_ufs_eom.FVEOMtest(fv))
@@ -300,7 +307,9 @@ def run(serial = None, output_dir = 'out', log_level=logging.DEBUG, ip_address =
           fv.add_test(fv_reboot_cmd.RebootCommand_LC(fv))
 
     # Execute mount quirks
-    adb.mount_quirks()
+    ret = adb.mount_quirks()
+    if ret != 0:
+        return
 
     fv.run()
     fv.generate_report()

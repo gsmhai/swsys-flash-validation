@@ -93,7 +93,9 @@ class RebootTestBtn(basetest.BaseTest):
 
         adb.wait_for_ui()
 
+        adb.exception_on_command(False)
         out = adb.flash_error()
+        adb.exception_on_command(True)
         if '1' in out:
             logging.error("Flash error detected during reboot")
             raise RuntimeError

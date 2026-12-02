@@ -5,8 +5,8 @@ import logging
 
 if __name__ == "__main__":
 
-    if sys.version_info[0] <= 2 and sys.version_info[1] < 7:
-        logging.warning ("This tool requires on Python 2.7. Most systems have python 2.7 installed, but it is not part of the PATH")
+    if sys.version_info < (3,9):
+        raise RuntimeError ("Please install python version 3.9 or later")
         sys.exit()
 
     import argparse

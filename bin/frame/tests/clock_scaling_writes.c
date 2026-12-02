@@ -10,23 +10,24 @@
  */
 
 /*===========================================================================
-
-                        EDIT HISTORY FOR MODULE
-
-  This section contains comments describing changes made to the module.
-  Notice that changes are listed in reverse chronological order.
-
-  $Header: $
-  $DateTime: $
-  $Author: $
-
-when         who   what, where, why
-----------   ---   ---------------------------------------------------------
-2020-10-29   wek   Add debug logs to print state on failure.
-2020-10-07   wek   Keep track of the number of reads/writes going to storage
-2019-06-09   wek   Verify clock scaling happens with writes
-
-===========================================================================*/
+ *
+ * EDIT HISTORY FOR MODULE
+ *
+ * This section contains comments describing changes made to the module.
+ * Notice that changes are listed in reverse chronological order.
+ *
+ * $Header: $
+ * $DateTime: $
+ * $Author: $
+ *
+ * when         who   what, where, why
+ * ----------   ---   ---------------------------------------------------------
+ * 2020-10-29   wek   Add debug logs to print state on failure.
+ * 2020-10-07   wek   Keep track of the number of reads/writes going to storage
+ * 2019-06-09   wek   Verify clock scaling happens with writes
+ *
+ * ===========================================================================
+ */
 
 #include <malloc.h>
 #include <unistd.h>
@@ -37,249 +38,269 @@ when         who   what, where, why
 #include "fv_frame.h"
 #include "fv_log.h"
 #include "io_sum.h"
+#include "device_state_ufs.h"
 
 #define CLKSCALE_NUM_RESULTS 2
-#define CLKSCALE_TRANSITION_THRESHOLD   1000
-#define MIN_WRITE_SIZE  4096
-#define MAX_WRITE_SIZE  (4096 * 1024)
-#define MAX_MICROSEC_SLEEP  180000
-#define MAX_TIME_NO_TOGGLE_SEC  30.0
-#define WARN_TIME_NO_TOGGLE_SEC  10.0
-#define CLKSCALE_NO_CHANGE_MAX_COUNT  100000  /* Max number of "retries" to
-                                                change the clock scale */
-#define CLKSCALE_NO_CHANGE_PRINT_COUNT  500  /* Print a warning if it did
-                                            this many IO operations without
-                                            switching the clocks */
+#define CLKSCALE_TRANSITION_THRESHOLD 1000
+#define MIN_WRITE_SIZE 4096
+#define MAX_WRITE_SIZE (4096 * 1024)
+#define MAX_WRITE_ITER (16)
+#define MAX_MICROSEC_SLEEP 180000
+#define MAX_TIME_NO_TOGGLE_SEC 30.0
+#define WARN_TIME_NO_TOGGLE_SEC 10.0
+#define CLKSCALE_NO_CHANGE_MAX_COUNT  100000 /* Max number of "retries" to
+                                              * change the clock scale
+                                              */
+#define CLKSCALE_NO_CHANGE_PRINT_COUNT  500 /* Print a warning if it did
+                                             * this many IO operations without
+                                             * switching the clocks
+                                             */
 
-
-
-struct clkscale_data
-{
-  struct fv_testcase_data tdata;
-  /* Any private data may follow. */
-  struct fv_test_result results[CLKSCALE_NUM_RESULTS];
+struct clkscale_data {
+	struct fv_testcase_data tdata;
+	/* Any private data may follow. */
+	struct fv_test_result results[CLKSCALE_NUM_RESULTS];
 };
 
 static struct clkscale_data clkscale_write_inst;
 
 static int clkscale_core_test(void)
 {
-  int fd, result = -1;
-  /* Transitions for clock from high <-> low. */
-  unsigned int high_low = 0;
-  unsigned int low_high = 0;
-  int prev_state, curr_state = -1;
-  const char *pattern;
-  const char *filename = fv_workfile();
-  useconds_t usec_sleep = 100;
-  size_t io_size = MIN_WRITE_SIZE;
-  int printed_progress = 0;
-  int no_change_count = 0;
-  int timeout_warn_printed = 0;
-  struct timespec current_time, toggle_start_time;
+	int fd, result = -1;
+	/* Transitions for clock from high <-> low. */
+	unsigned int high_low = 0;
+	unsigned int low_high = 0;
+	int prev_state, curr_state = -1;
+	const char *pattern;
+	const char *filename = fv_workfile();
+	useconds_t usec_sleep = 100;
+	unsigned int num_io = 1, i;
+	size_t io_size = MIN_WRITE_SIZE;
+	int printed_progress = 0;
+	int no_change_count = 0;
+	int timeout_warn_printed = 0;
+	struct timespec current_time, toggle_start_time;
+	int max_gear;
+	int gear_limit_support;
 
-  fd = open(filename, (O_CREAT | O_DIRECT | O_RDWR), 0666);
-  if (fd < 0)
-  {
-    log_errno("Could not open file for clock scale test");
-    return -1;
-  }
+	gear_limit_support = check_gear_limit_support();
 
-  /* Write some pattern to disk. */
-  pattern = get_4MB_pattern();
-  result = storage_write (fd, pattern, MAX_WRITE_SIZE);
-  if (result != MAX_WRITE_SIZE)
-  {
-    log_errno("Could not write the file for clock_scale test");
-    goto cleanup;
-  }
-  result = -1; /* Reset the test result. */
+	if (!gear_limit_support) {
+		max_gear = 1;
+	} else {
+		max_gear = flash_ufs_read_max_gear();
+	}
 
-  clock_gettime(CLOCK_MONOTONIC, &toggle_start_time);
-  prev_state = get_clk_rate();
-  while (high_low <= CLKSCALE_TRANSITION_THRESHOLD &&
-         low_high <= CLKSCALE_TRANSITION_THRESHOLD)
-  {
-    if (printed_progress == 0)
-    {
-      printed_progress = 1;
-      FV_LOGI ("Low to High count %d/%d (%.2f%%)", high_low,
-               CLKSCALE_TRANSITION_THRESHOLD,
-               (high_low * 100.0) / (CLKSCALE_TRANSITION_THRESHOLD));
-    }
-    /* Check if we transitioned high to low, or low to high.*/
-    curr_state = get_clk_rate();
-    if (prev_state != curr_state &&
-        no_change_count >= CLKSCALE_NO_CHANGE_PRINT_COUNT)
-      FV_LOGW("Did %d write operations with no scaling, your storage device may have issues in doing clock scaling", no_change_count);
+	fd = open(filename, (O_CREAT | O_DIRECT | O_RDWR), 0666);
+	if (fd < 0) {
+		log_errno("Could not open file for clock scale test");
+		return -1;
+	}
 
-    if (prev_state == curr_state)
-    {
-      double no_togle_time;
-      no_change_count++;
-      clock_gettime(CLOCK_MONOTONIC, &current_time);
-      no_togle_time = calc_delta_sec(&toggle_start_time, &current_time);
-      if (no_togle_time >= MAX_TIME_NO_TOGGLE_SEC)
-      {
-        FV_LOGE("Failed to trigger a clock scale after %f seconds. Did %d write operations with no scaling",
-                no_togle_time, no_change_count);
-        goto cleanup;
-      }
-      else if (no_togle_time >= WARN_TIME_NO_TOGGLE_SEC && timeout_warn_printed == 0)
-      {
-        FV_LOGW("Clocks have not scaled after %f seconds. Did %d write operations "
-                "with no scaling. Your storage device may have issues in doing clock scaling",
-                no_togle_time, no_change_count);
-        timeout_warn_printed = 1;
-      }
-    }
-    else
-    {
-      no_change_count = 0;
-      timeout_warn_printed = 0;
-      clock_gettime(CLOCK_MONOTONIC, &toggle_start_time);
-    }
+	/* Write some pattern to disk. */
+	pattern = get_4MB_pattern();
+	result = storage_write(fd, pattern, MAX_WRITE_SIZE);
+	if (result != MAX_WRITE_SIZE) {
+		log_errno("Could not write the file for clock_scale test");
+		goto cleanup;
+	}
+	result = -1; /* Reset the test result. */
 
-    if (prev_state > curr_state)
-    {
-      high_low++;
-    }
-    else if (prev_state < curr_state)
-    {
-      printed_progress = 0;
-      low_high++;
-    }
+	for (int gear = 1; gear < max_gear + 1; gear++) {
+		if (gear_limit_support) {
+			result = flash_ufs_limit_hs_gear(gear);
+			if (result < 0) {
+				FV_LOGE("Failed to limit gear %d before test %d", gear, result);
+				goto cleanup;
+			}
+			FV_LOGI("Clock scaling under gear %d", gear);
+		}
 
-    prev_state = curr_state;
+		high_low = 0;
+		low_high = 0;
 
-    if (no_change_count >= CLKSCALE_NO_CHANGE_MAX_COUNT)
-    {
-      double no_togle_time;
-      clock_gettime(CLOCK_MONOTONIC, &current_time);
-      no_togle_time = calc_delta_sec(&toggle_start_time, &current_time);
-      FV_LOGE("Failed to trigger a clock scale. Did %d write operations with no scaling after %f seconds", no_change_count, no_togle_time);
-      goto cleanup;
-    }
+		clock_gettime(CLOCK_MONOTONIC, &toggle_start_time);
+		prev_state = get_clk_rate();
+		while (high_low <= CLKSCALE_TRANSITION_THRESHOLD &&
+				low_high <= CLKSCALE_TRANSITION_THRESHOLD) {
+			if (printed_progress == 0) {
+				printed_progress = 1;
+				FV_LOGI("Low to High count %d/%d (%.2f%%)", high_low,
+						CLKSCALE_TRANSITION_THRESHOLD,
+						(high_low * 100.0) / (CLKSCALE_TRANSITION_THRESHOLD));
+			}
+			/* Check if we transitioned from high to low, or low to high */
+			curr_state = get_clk_rate();
+			if (prev_state != curr_state &&
+					no_change_count >= CLKSCALE_NO_CHANGE_PRINT_COUNT) {
+				FV_LOGW("Did %d read operations with no scaling, your storage device may have issues in doing clock scaling", no_change_count);
+			}
 
-    /* Need to speed up. */
-    if (curr_state == 0)
-    {
-      usec_sleep = (usec_sleep >= 2) ? usec_sleep / 2 : 1;
-      io_size = (io_size < MAX_WRITE_SIZE) ? io_size * 2 : MAX_WRITE_SIZE;
-    }
-    else /* Need to slow down. */
-    {
-      usec_sleep = (usec_sleep >= MAX_MICROSEC_SLEEP) ?
-        MAX_MICROSEC_SLEEP : usec_sleep * 2;
-      io_size = (io_size > MIN_WRITE_SIZE) ? io_size / 2 : MIN_WRITE_SIZE;
-    }
+			if (prev_state == curr_state) {
+				double no_togle_time;
+				no_change_count++;
+				clock_gettime(CLOCK_MONOTONIC, &current_time);
+				no_togle_time = calc_delta_sec(&toggle_start_time, &current_time);
+				if (no_togle_time >= MAX_TIME_NO_TOGGLE_SEC) {
+					FV_LOGE("Failed to trigger a clock scale after %f seconds. Did %d read operations with no scaling",
+							no_togle_time, no_change_count);
+					result = -1;
+					goto cleanup;
+				} else if (no_togle_time >= WARN_TIME_NO_TOGGLE_SEC && timeout_warn_printed == 0) {
+					FV_LOGW("Clocks have not scaled after %f seconds. Did %d read operations"
+							"with no scaling. Your storage device may have issues in doing clock scaling",
+							no_togle_time, no_change_count);
+					timeout_warn_printed = 1;
+				}
+			} else {
+				no_change_count = 0;
+				timeout_warn_printed = 0;
+				clock_gettime(CLOCK_MONOTONIC, &toggle_start_time);
+			}
 
-    FV_LOGD("Sleep time %u, io_size %u (h%d, l%d)",
-            (unsigned int)usec_sleep, (unsigned int) io_size,
-            high_low, low_high);
+			if (prev_state > curr_state) {
+				high_low++;
+			} else if (prev_state < curr_state) {
+				printed_progress = 0;
+				low_high++;
+			}
+			prev_state = curr_state;
+			if (no_change_count >= CLKSCALE_NO_CHANGE_MAX_COUNT) {
+				double no_togle_time;
+				clock_gettime(CLOCK_MONOTONIC, &current_time);
+				no_togle_time = calc_delta_sec(&toggle_start_time, &current_time);
+				FV_LOGE("Failed to trigger a clock scale. Did %d write operations with no scaling after %f seconds",
+						no_change_count, no_togle_time);
+				result = -1;
+				goto cleanup;
+			}
 
-    lseek (fd, 0, SEEK_SET);
-    storage_write (fd, pattern, io_size);
-    usleep(usec_sleep);
-  }
+			/* Need to speed up */
+			if (curr_state == 0) {
+				usec_sleep = (usec_sleep >= 2) ? usec_sleep / 2 : 1;
+				num_io = (num_io >= MAX_WRITE_ITER / 2) ?  MAX_WRITE_ITER : num_io * 2;
+				io_size = (io_size < MAX_WRITE_SIZE) ? io_size * 2 : MAX_WRITE_SIZE;
+			} else /* Need to slow down */
+			{
+				usec_sleep = (usec_sleep >= MAX_MICROSEC_SLEEP) ?
+					MAX_MICROSEC_SLEEP : usec_sleep * 2;
+				num_io = (num_io >= 2) ? num_io / 2 : 1;
+				io_size = (io_size > MIN_WRITE_SIZE) ? io_size / 2 : MIN_WRITE_SIZE;
+			}
 
-  result = 0;
+			FV_LOGD("Sleep time %u, io_size %u (h%d, l%d)",
+					(unsigned int)usec_sleep, (unsigned int) io_size,
+					high_low, low_high);
+
+			for (i = 0; i < num_io; i++) {
+				lseek(fd, 0, SEEK_SET);
+				storage_write(fd, pattern, io_size);
+			}
+			usleep(usec_sleep);
+		}
+
+		if (gear_limit_support) {
+			result = flash_ufs_limit_hs_gear(0);
+			if (result < 0) {
+				FV_LOGE("Failed to restore hs gear to %d with error %d", 0, result);
+				goto cleanup;
+			}
+		}
+	}
+	result = 0;
 cleanup:
-  if (result != 0)
-  {
-    FV_LOGE("Current clock state %s", curr_state ? "High" : "Low");
-    FV_LOGE("Sleeping for %llu uS, writing %llu bytes", (long long unsigned)usec_sleep, (long long unsigned)io_size);
-  }
-  clkscale_write_inst.results[0].value = high_low;
-  clkscale_write_inst.results[1].value = low_high;
+	if (result != 0) {
+		FV_LOGE("Current clock state %s", curr_state ? "High" : "Low");
+		FV_LOGE("Sleeping for %llu uS, writing %llu bytes", (long long unsigned)usec_sleep, (long long unsigned)io_size);
+	}
+	clkscale_write_inst.results[0].value = high_low;
+	clkscale_write_inst.results[1].value = low_high;
 
-  close (fd);
-  return result;
+	close(fd);
+	return result;
 }
 
-static void clkscale_run (struct fv_testcase_data *tdata)
+static void clkscale_run(struct fv_testcase_data *tdata)
 {
-  int i;
-  int res;
-  struct clkscale_data *data = (struct clkscale_data *) tdata;
-  struct fv_test_result *results = data->results;
-  char pass;
+	int i;
+	int res;
+	struct clkscale_data *data = (struct clkscale_data *)tdata;
+	struct fv_test_result *results = data->results;
+	char pass;
 
-  if (check_clkscale_support() == 0)
-  {
-    FV_LOGI("Clock scaling is not supported!! Skipping the test %s"," ");
-    for(i = 0; i < CLKSCALE_NUM_RESULTS; i++)
-    {
-      results[i].pass = RESULT_SKIP;
-      results[i].num_samples = 0;
-      results[i].stdev = 0;
-    }
-    return;
-  }
+	if (check_clkscale_support() == 0) {
+		FV_LOGI("Clock scaling is not supported!! Skipping the test %s", " ");
+		for (i = 0; i < CLKSCALE_NUM_RESULTS; i++) {
+			results[i].pass = RESULT_SKIP;
+			results[i].num_samples = 0;
+			results[i].stdev = 0;
+		}
+		return;
+	}
 
-  for(i = 0; i < CLKSCALE_NUM_RESULTS; i++)
-    results[i].test_ran = 1;
+	for (i = 0; i < CLKSCALE_NUM_RESULTS; i++)
+		results[i].test_ran = 1;
 
-  res = clkscale_core_test();
+	res = clkscale_core_test();
 
-  pass = (res == 0) ? 1 : 0;
-  for(i = 0; i < CLKSCALE_NUM_RESULTS; i++)
-    results[i].pass = pass;
+	pass = (res == 0) ? 1 : 0;
+	for (i = 0; i < CLKSCALE_NUM_RESULTS; i++)
+		results[i].pass = pass;
 
-  results[0].stdev = 0;
-  results[0].num_samples = 1;
+	results[0].stdev = 0;
+	results[0].num_samples = 1;
 
-  results[1].stdev = 0;
-  results[1].num_samples = 1;
+	results[1].stdev = 0;
+	results[1].num_samples = 1;
 }
 
-static struct fv_test_result *clkscale_get_results(struct fv_testcase_data *tdata, int *count)
+static struct fv_test_result *
+clkscale_get_results(struct fv_testcase_data *tdata, int *count)
 {
-  struct clkscale_data *data = (struct clkscale_data *) tdata;
-  struct fv_test_result *results = data->results;
+	struct clkscale_data *data = (struct clkscale_data *)tdata;
+	struct fv_test_result *results = data->results;
 
-  *count = CLKSCALE_NUM_RESULTS;
+	*count = CLKSCALE_NUM_RESULTS;
 
-  return results;
+	return results;
 }
 
 static void clkscale_destroy(struct fv_testcase_data *data)
 {
-  /* nothing allocated at init, noting to free. */
-  (void) data;
+	/* nothing allocated at init, noting to free. */
+	(void)data;
 }
 
-struct fv_testcase_data * clkscale_writes_init(void)
+struct fv_testcase_data *clkscale_writes_init(void)
 {
-  int i;
-  struct clkscale_data *data;
-  struct fv_test_result *results;
+	int i;
+	struct clkscale_data *data;
+	struct fv_test_result *results;
 
-  data = &clkscale_write_inst;
-  results = data->results;
-  data->tdata.run = clkscale_run;
-  data->tdata.get_results = clkscale_get_results;
-  data->tdata.destroy = clkscale_destroy;
+	data = &clkscale_write_inst;
+	results = data->results;
+	data->tdata.run = clkscale_run;
+	data->tdata.get_results = clkscale_get_results;
+	data->tdata.destroy = clkscale_destroy;
 
-  for(i = 0; i < CLKSCALE_NUM_RESULTS; i++)
-  {
-    results[i].version = "1.0";
-    results[i].description = "";
-    results[i].id = TEST_ID_CLOCK_SCALE_WRITES;
-    results[i].result_id = i + 1;
-    results[i].units = "Transitions";
-    results[i].test_ran = 0;
-    results[i].min = CLKSCALE_TRANSITION_THRESHOLD;
-    results[i].max = FLT_MAX;
-    results[i].value = -1;
-    results[i].stdev = 0;
-    results[i].num_samples = 0;
-    results[i].pass = 0;
-    results[i].duration_sec = 0;
-  }
+	for (i = 0; i < CLKSCALE_NUM_RESULTS; i++) {
+		results[i].version = "1.0";
+		results[i].description = "";
+		results[i].id = TEST_ID_CLOCK_SCALE_WRITES;
+		results[i].result_id = i + 1;
+		results[i].units = "Transitions";
+		results[i].test_ran = 0;
+		results[i].min = CLKSCALE_TRANSITION_THRESHOLD;
+		results[i].max = FLT_MAX;
+		results[i].value = -1;
+		results[i].stdev = 0;
+		results[i].num_samples = 0;
+		results[i].pass = 0;
+		results[i].duration_sec = 0;
+	}
 
-  results[0].description = "Clock scale from high to low with writes";
-  results[1].description = "Clock scale from low to high with writes";
+	results[0].description = "Clock scale from high to low with writes";
+	results[1].description = "Clock scale from low to high with writes";
 
-  return &data->tdata;
+	return &data->tdata;
 }

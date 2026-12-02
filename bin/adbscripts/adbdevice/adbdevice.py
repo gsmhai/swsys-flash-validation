@@ -18,7 +18,7 @@ def run_command_line(command_line = 'NO_COMMAND_GIVEN'):
     logging.debug("RUN: '{0}'".format(command_line))
     try:
         P = subprocess.Popen(command_line, stdout = subprocess.PIPE, stderr = subprocess.STDOUT,
-                             shell = True, universal_newlines=True, encoding='utf-8')
+                             shell = True, universal_newlines=True, encoding='utf-8', errors='ignore')
         out, err = P.communicate()
         out = re.sub(r'\r+\n', r'\n', out)
         logging.debug("Command '{0}' output: '{1}'".format(command_line, out))
@@ -34,7 +34,7 @@ def run_command_line(command_line = 'NO_COMMAND_GIVEN'):
 
     except Exception as e:
         logging.error("Exception while running command '%s': %s", command_line, str(e))
-        return -1, ''
+        return -1, None
 
 BUILD_TYPE_LA = 'LA'
 BUILD_TYPE_LE = 'LE'
@@ -60,7 +60,9 @@ class Adb(object):
         self.bootdevice = None
         self.ufs_err_state_path = None
         self.ufs_err_count_path = None
+        self.ufs_err_hist_path = None
         self.emmc_err_state_path = None
+        self.nvme_ctrl = None
         self.ip_address = ip_address
         self.QLI_target = QLI_target
         self.test_path = test_path
@@ -116,6 +118,10 @@ class Adb(object):
             elif "error: closed" in out:
                 logging.info("ADB closed the connection, wait 5 seconds and try again.")
                 time.sleep(5)
+            elif "adb: unable to connect for root: closed" in out:
+                logging.info("ADB daemon (adbd) on the target does not support root command")
+                result = 0
+                break
             elif "timeout expired while waiting for device" in out or \
                 "adb: unable to connect for root:" in out and count < 5:
                 logging.info("ADB timeout expired  while waitng for device")
@@ -204,10 +210,13 @@ class Adb(object):
     def root(self):
         """Roots the device. Blocks until finished."""
         if self.build_type != BUILD_TYPE_LC:
+            old = self.raise_exception
             result, o1 = self._adb('wait-for-device')
             result, o2 = self._adb('root')
             result, o3 = self._adb('wait-for-device')
+            self.raise_exception = False
             result, o4 = self._adb('shell setprop debug.rootbackdoor 1')
+            self.raise_exception = old
             return o1 + o2 + o3 + o4
         else:
             result = -1
@@ -320,13 +329,20 @@ class Adb(object):
     def wait_for_ui(self, max_seconds = 10 * 60):
 
         logging.info('Wait for device to show up in adb')
+        self.raise_exception = False
         result, build_type = self.get_buildtype();
         if build_type == BUILD_TYPE_LC:
             return True
+
         result, o2 = self.wait_for_device()
+        if result != 0:
+            logging.error('Device failed to appear in adb after reboot')
+            return False
+
         self.root()
         if build_type == BUILD_TYPE_LE:
             return True
+
         logging.info('Waiting for UI')
         start_time = datetime.datetime.now()
         end_time = start_time
@@ -335,29 +351,48 @@ class Adb(object):
         time_getprop_check = 4 * int(max_seconds)/5
         time_dumpsys_check = int(max_seconds) - time_getprop_check
 
-        while int(total_time.total_seconds()) < time_getprop_check:
-            result, o2 = self.wait_for_device()
+        def check_boot_complete():
             res, dev_bootcomplete = self.getprop('dev.bootcomplete')
+            if res != 0 or not '1' in dev_bootcomplete:
+                return False
 
-            if '1' in dev_bootcomplete:
+            res, bootanim_svc = self.getprop('init.svc.bootanim')
+            if res == 0 and 'stopped' in bootanim_svc:
+                return True
+
+            res, bootanim_exit = self.getprop('service.bootanim.exit')
+            if res == 0 and '1' in bootanim_exit:
+                return True
+
+            return False
+
+        # First phase: Check only system properties
+        while int(total_time.total_seconds()) < time_getprop_check:
+            if check_boot_complete():
+                logging.info('Boot confirmed via system properties - system services are ready')
                 result = True
+                time.sleep(2)
                 break
 
             end_time = datetime.datetime.now()
             total_time = end_time - start_time;
             time.sleep(5)
 
+        # Second phase: Check properties and UI indicators
         if result == False:
-            logging.warning('Property getprop dev.bootcomplete says device has not booted. Checking other parameters to check if system booted.')
-            while int(total_time.total_seconds()) < time_dumpsys_check:
-                result, o2 = self.wait_for_device()
-                res, dev_bootcomplete = self.getprop('dev.bootcomplete')
-                res, window = self.shell('dumpsys window windows | grep mCurrentFocus')
-
-                if '1' in dev_bootcomplete or \
-                        'com.android.launcher' in window or \
-                        'StatusBar' in window:
+            logging.warning('Boot not confirmed by system properties. Continuing to check properties with UI indicators as fallback.')
+            while int(total_time.total_seconds()) < max_seconds:
+                if check_boot_complete():
+                    logging.info('Boot confirmed via system properties - system services are ready')
                     result = True
+                    time.sleep(2)
+                    break
+
+                res, window = self.shell('dumpsys window windows | grep mCurrentFocus')
+                if res == 0 and ('com.android.launcher' in window or 'StatusBar' in window):
+                    logging.info('Boot confirmed via UI indicators - adding safety delay before proceeding')
+                    result = True
+                    time.sleep(5)
                     break
 
                 end_time = datetime.datetime.now()
@@ -369,6 +404,7 @@ class Adb(object):
         else:
             logging.info('UI is up! we can continue.')
 
+        self.raise_exception = True
         return result
 
     def get_serial_number(self):
@@ -590,76 +626,96 @@ class Adb(object):
         return None
 
     def getprop(self, prop):
+        old = self.raise_exception
+        self.raise_exception = False
         command = "getprop {0}".format(prop)
         res, out = self.shell(command)
+        self.raise_exception = old
         return res , out.rstrip()
 
     def cat(self, path):
         ''' Return the result of the command and the output of cat. Useful
         when reading debugfs entries '''
-        command = 'cat {0}'.format(path)
-        res, output = self.shell(command)
-        output = output.rstrip()
+
+        command = 'cat {0}; echo $?'.format(path)
+        adb_res,adb_out = self.shell(command)
+        adb_out = adb_out.rstrip()
+        lines = adb_out.splitlines()
+        if not lines:
+            return -1, ""
+        try:
+            res = int(lines[-1])
+            out = '\n'.join(lines[:-1])
+        except ValueError:
+            # Couldn't parse exit code
+            return -1, adb_out
+
+        # Remove non-printable characters
         printable = set(string.printable)
-        f = filter(lambda x: x in printable, output)
-        out = ''.join(f)
-        # Check if the file on path exist, if it doesn't, return error.
-        if 'No such file or directory' in out:
-            res = -1
+        out = ''.join(filter(lambda x: x in printable, out))
         return res, out
 
     def board_temperature(self):
-        res, out = self.cat('/sys/devices/soc0/chip_id')
-        if 'SM8750' in out:
-            res, out = self.cat('/sys/class/thermal/thermal_zone65/temp')
-            if res != 0:
-                return res, 'TEMPERATURE_UNKNOWN7'
-            out = str(float(out)/1000)
-        elif 'SM8850' in out:
-            res, out = self.shell('grep -r "sys-therm-2" /sys/class/thermal/thermal_zone*/type')
-            if 'sys-therm-2' not in out:
-                return res, 'TEMPERATURE_UNKNOWN8'
+        """Get board temperature from thermal zones based on chip type."""
 
-            zone = out.split('type:')[0]
-            res, out = self.cat('{0}temp'.format(zone))
+        def _read_temperature_from_zone(zone_path):
+            res, temp = self.cat('{0}temp'.format(zone_path))
             if res != 0:
-                return res, 'TEMPERATURE_UNKNOWN9'
-            out = str(float(out)/1000)
-        else:
-            res, out = self.shell('grep -r "xo_therm" /sys/class/thermal/thermal_zone*/type')
+                return res, None
+            return res, str(float(temp) / 1000)
+
+        def _find_thermal_zone(thermal_name):
+            """Helper function to find thermal zone by name."""
+            res, out = self.shell('grep -r "{0}" /sys/class/thermal/thermal_zone*/type'.format(thermal_name))
+            if res == 0 and thermal_name in out:
+                zone = out.split('type:')[0]
+                return True, zone
+            return False, None
+
+        chip_name_paths = ['/sys/devices/soc0/chip_id', '/sys/devices/soc0/chip_name']
+        chip_name = ''
+
+        for chip_name_node in chip_name_paths:
+            res, out = self.shell('ls {0}'.format(chip_name_node))
+            if res == 0 and 'No such file or directory' not in out:
+                res, chip_name = self.cat(chip_name_node)
+                break
+
+        if res != 0:
+            logging.warning('Failed to get chip name, using default thermal zones')
+
+        if 'SM8750' in chip_name:
+            res, temp = self.cat('/sys/class/thermal/thermal_zone65/temp')
+            if res != 0:
+                return res, 'TEMPERATURE_UNKNOWN'
+            return res, str(float(temp) / 1000)
+        elif 'SM8850' in chip_name:
+            thermal_zones = ['sys-therm-2']
+        elif 'SM8975' in chip_name:
+            res, out = self.shell('dumpsys thermalservice | grep skin')
             if res == 0:
-                if 'xo_therm' not in out:
-                    return res, 'TEMPERATURE_UNKNOWN1'
-                zone = out.split('type:')[0]
-
-                res, out = self.cat('{0}temp'.format(zone))
-                if res != 0:
-                    return res, 'TEMPERATURE_UNKNOWN2'
-            else:
-                # Try the alternate name
-                res, out = self.shell('grep -r "xo-therm-adc" /sys/class/thermal/thermal_zone*/type')
-                if res == 0:
-                    if 'xo-therm-adc' not in out:
-                        return res, 'TEMPERATURE_UNKNOWN4'
+                matches = re.findall(r'mValue=(-?\d+\.\d+)', out)
+                if len(matches) >= 2:
+                    temp = matches[1]
+                    return res, temp
                 else:
-                    res, out = self.shell('grep -r "xo-therm" /sys/class/thermal/thermal_zone*/type')
-                    if res == 0:
-                        if 'xo-therm' not in out:
-                            return res, 'TEMPERATURE_UNKNOWN3'
-                    else:
-                        res, out = self.shell('grep -r "sys-therm-6" /sys/class/thermal/thermal_zone*/type')
-                        if 'sys-therm-6' not in out:
-                            return res, 'TEMPERATURE_UNKNOWN6'
+                    return res, 'TEMPERATURE_UNKNOWN'
+            else:
+                return res, 'TEMPERATURE_UNKNOWN'
+        else:
+            # Other chips - try thermal zones in order of preference
+            thermal_zones = ['xo_therm', 'xo-therm-adc', 'xo-therm', 'sys-therm-6']
 
-                zone = out.split('type:')[0]
+        for thermal_name in thermal_zones:
+            found, zone = _find_thermal_zone(thermal_name)
+            if found:
+                res, temp = _read_temperature_from_zone(zone)
+                if temp is None:
+                    return res, 'TEMPERATURE_UNKNOWN'
+                return res, temp
 
-                res, out = self.cat('{0}temp'.format(zone))
-                if res != 0:
-                    return res, 'TEMPERATURE_UNKNOWN5'
-
-                out = str(float(out)/1000)
-
-        return res, out
+        logging.warning('Failed to retrieve temperature: node not found')
+        return res, 'TEMPERATURE_UNKNOWN'
 
     def get_bootdevice_type (self):
         if self.bootdevice == None:
@@ -675,13 +731,38 @@ class Adb(object):
                 self.bootdevice = 'ufs'
             elif 'sdhci' in out or 'sdcc' in out or 'mmcblk1' in out:
                 self.bootdevice = 'emmc'
-            else:
-                if self.QLI_target:
-                    res, out = self.shell("ls -l /dev/disk/by-partlabel/system")
-                    if "sd" in out:
+            elif 'nvme' in out:
+                self.bootdevice = 'nvme'
+            elif self.QLI_target:
+                res, out = self.shell('ls -l /dev/disk/by-partlabel/system')
+                if res!=0 or 'No such file' in out:
+                    res, out = self.shell('ls -l /dev/disk/by-partlabel/rootfs')
+
+                if "sd" in out:
+                    self.bootdevice = 'ufs'
+                elif 'mmcblk' in out:
+                    self.bootdevice = 'emmc'
+                elif 'nvme' in out:
+                    self.bootdevice = 'nvme'
+
+            if self.bootdevice == None and self.build_type != BUILD_TYPE_LC:
+                # The bootdevice property (and, for QLI targets, the
+                # partition-label fallback) can still come up empty, so probe
+                # the block-device sysfs nodes directly to identify the
+                # storage type. These are the same nodes the flash_* readers
+                # use.
+                if self._get_nvme_controller() != None:
+                    self.bootdevice = 'nvme'
+                else:
+                    self.exception_on_command(False)
+                    res, out = self.shell('ls /sys/block/sda')
+                    if res == 0 and 'No such file' not in out:
                         self.bootdevice = 'ufs'
-                    elif 'mmcblk' in out:
-                        self.bootdevice = 'emmc'
+                    else:
+                        res, out = self.shell('ls /sys/block/mmcblk0')
+                        if res == 0 and 'No such file' not in out:
+                            self.bootdevice = 'emmc'
+                    self.exception_on_command(True)
 
             if self.bootdevice == None:
                 raise Exception("Unknown boot device")
@@ -696,8 +777,35 @@ class Adb(object):
         return res, baseband
 
 
+    def _get_nvme_controller(self):
+        ''' Discover and cache the NVMe controller index (e.g. "nvme0").
+
+        The NVMe device does not always enumerate as controller 0, so probe a
+        small range and remember the first one that exists. Returns the
+        controller name (e.g. "nvme0") or None if none is found. '''
+        if self.nvme_ctrl != None:
+            return self.nvme_ctrl
+
+        logging.info("Looking for a valid NVMe controller.")
+        old = self.raise_exception
+        self.raise_exception = False
+        for index in range(2):
+            ctrl = 'nvme{0}'.format(index)
+            path = '/sys/class/nvme/{0}/state'.format(ctrl)
+            if self.build_type != BUILD_TYPE_LC:
+                res, out = self.shell('ls {0}'.format(path))
+            else:
+                res, out = self.run_command_line_LC('ls {0}'.format(path))
+            if res == 0 and 'No such file' not in out:
+                self.nvme_ctrl = ctrl
+                logging.info('Found valid NVMe controller "{0}"'.format(self.nvme_ctrl))
+                break
+        self.raise_exception = old
+
+        return self.nvme_ctrl
+
     def flash_vendor(self):
-        ''' Flash vendor, it depends if it is eMMC or UFS '''
+        ''' Flash vendor, it depends if it is UFS, eMMC or NVMe '''
 
         res = -1
         out = self.get_bootdevice_type();
@@ -710,6 +818,17 @@ class Adb(object):
                 res, out = self.run_command_line_LC('cat /sys/block/mmcblk1/device/manfid')
                 res1 = out.strip()
                 out = res1
+        elif 'nvme' in out:
+            # NVMe has no dedicated vendor node; the model string identifies
+            # the vendor (e.g. "Samsung SSD 980 PRO 1TB").
+            ctrl = self._get_nvme_controller()
+            if ctrl != None:
+                if self.build_type != BUILD_TYPE_LC:
+                    res, out = self.cat('/sys/class/nvme/{0}/model'.format(ctrl))
+                else: # Running LC
+                    res, out = self.run_command_line_LC('cat /sys/class/nvme/{0}/model'.format(ctrl))
+                # The model field is fixed-width, space-padded ASCII.
+                out = out.strip()
 
         if res != 0:
             out = 'UNKNOWN'
@@ -717,8 +836,7 @@ class Adb(object):
         return res, out
 
     def flash_model(self):
-        ''' Flash model, it depends if it is eMMC or UFS
-        implement UFS only for now '''
+        ''' Flash model, it depends if it is UFS, eMMC or NVMe '''
         res = -1
         out = self.get_bootdevice_type();
         if 'ufs' in out:
@@ -730,6 +848,15 @@ class Adb(object):
                 res, out = self.run_command_line_LC('cat /sys/block/mmcblk1/device/name')
                 line = out.strip()
                 out = line
+        elif 'nvme' in out:
+            ctrl = self._get_nvme_controller()
+            if ctrl != None:
+                if self.build_type != BUILD_TYPE_LC:
+                    res, out = self.cat('/sys/class/nvme/{0}/model'.format(ctrl))
+                else: # Running LC
+                    res, out = self.run_command_line_LC('cat /sys/class/nvme/{0}/model'.format(ctrl))
+                # The model field is fixed-width, space-padded ASCII.
+                out = out.strip()
 
         if res != 0:
             out = 'UNKNOWN'
@@ -737,8 +864,7 @@ class Adb(object):
         return res, out
 
     def flash_rev(self):
-        ''' Flash model, it depends if it is eMMC or UFS
-        implement UFS only for now '''
+        ''' Flash revision, it depends if it is UFS, eMMC or NVMe '''
 
         res = -1
         out = self.get_bootdevice_type();
@@ -757,6 +883,15 @@ class Adb(object):
                     res, out = self.run_command_line_LC('cat /sys/block/mmcblk1/device/fwrev')
                     line = out.strip()
                     out = line
+        elif 'nvme' in out:
+            ctrl = self._get_nvme_controller()
+            if ctrl != None:
+                if self.build_type != BUILD_TYPE_LC:
+                    res, out = self.cat('/sys/class/nvme/{0}/firmware_rev'.format(ctrl))
+                else: # Running LC
+                    res, out = self.run_command_line_LC('cat /sys/class/nvme/{0}/firmware_rev'.format(ctrl))
+                # The firmware_rev field is fixed-width, space-padded ASCII.
+                out = out.strip()
 
         if res != 0:
             out = 'UNKNOWN'
@@ -775,25 +910,22 @@ class Adb(object):
                                        "/d/4804000.ufshc/show_hba",
                                        "/d/ufshcd0/show_hba",
                                        "/sys/kernel/debug/ufshcd/1d84000.ufs/stats", # QLI target path
+                                       "/sys/kernel/debug/ufshcd/1d84000.ufshc/stats", # Changes for Upstream Kernel
                                        "/sys/kernel/debug/ufshcd/1d44000.ufshc/stats", # QLI target path
                                      ]
 
                 for err_count_path in ufs_err_count_paths:
-                    if '*' in err_count_path:
-                        # Handle wildcard path
-                        res, out = self.shell('ls {0}'.format(err_count_path))
-                        if res == 0 and 'err_count' in out and not 'No such file or directory' in out:
-                            self.ufs_err_count_path = out.strip()
-                            logging.info('Found valid UFS error count at "{0}"'.format(self.ufs_err_count_path))
-                            break
-                    else:
-                        dir_path = err_count_path.rsplit('/', 1)[0]
-                        expected_file = err_count_path.rsplit('/', 1)[1]
-                        res, out = self.shell('ls {0}/'.format(dir_path))
-                        if res == 0 and expected_file in out:
+                    res, out = self.shell('ls {0}'.format(err_count_path))
+                    if res == 0 and ('err_count' in out or 'show_hba' in out or 'stats' in out) and not 'No such file or directory' in out:
+                        if '*' in err_count_path:
+                            # For wildcard paths, use the actual resolved path
+                            paths = out.strip().split('\n')
+                            self.ufs_err_count_path = paths[0]
+                        else:
+                            # For explicit paths, use the original path
                             self.ufs_err_count_path = err_count_path
-                            logging.info('Found valid UFS error count at "{0}"'.format(self.ufs_err_count_path))
-                            break
+                        logging.info('Found valid UFS error count at "{0}"'.format(self.ufs_err_count_path))
+                        break
 
                 if self.ufs_err_count_path == None:
                     logging.info('Skipping checking error count, no valid path found')
@@ -810,7 +942,7 @@ class Adb(object):
                 logging.error('Failed to read the ufs error count entry')
                 return 1
 
-            if self.QLI_target and 'stats' in self.ufs_err_count_path:
+            if 'stats' in self.ufs_err_count_path:
                 lines = out.split('\n')
                 error_counts = {}
                 total_errors = 0
@@ -819,43 +951,73 @@ class Adb(object):
                     line = line.strip()
                     if line and ':' in line:
                         if 'PHY Adapter Layer errors' in line:
-                            count = int(line.split(':')[-1].strip())
+                            try:
+                                count = int(line.split(':')[-1].strip())
+                            except ValueError:
+                                count = 0
                             error_counts['pa_err_cnt_total'] = count
                             total_errors += count
                         elif 'Data Link Layer errors' in line:
-                            count = int(line.split(':')[-1].strip())
+                            try:
+                                count = int(line.split(':')[-1].strip())
+                            except ValueError:
+                                count = 0
                             error_counts['dl_err_cnt_total'] = count
                             total_errors += count
                         elif 'Network Layer errors' in line:
-                            count = int(line.split(':')[-1].strip())
+                            try:
+                                count = int(line.split(':')[-1].strip())
+                            except ValueError:
+                                count = 0
                             error_counts['network_err_cnt'] = count
                             total_errors += count
                         elif 'Transport Layer errors' in line:
-                            count = int(line.split(':')[-1].strip())
+                            try:
+                                count = int(line.split(':')[-1].strip())
+                            except ValueError:
+                                count = 0
                             error_counts['transport_err_cnt'] = count
                             total_errors += count
                         elif 'Generic DME errors' in line:
-                            count = int(line.split(':')[-1].strip())
+                            try:
+                                count = int(line.split(':')[-1].strip())
+                            except ValueError:
+                                count = 0
                             error_counts['dme_err_cnt'] = count
                             total_errors += count
                         elif 'Auto-hibernate errors' in line:
-                            count = int(line.split(':')[-1].strip())
+                            try:
+                                count = int(line.split(':')[-1].strip())
+                            except ValueError:
+                                count = 0
                             error_counts['hibernate_err_cnt'] = count
                             total_errors += count
                         elif 'IS Fatal errors' in line:
-                            count = int(line.split(':')[-1].strip())
+                            try:
+                                count = int(line.split(':')[-1].strip())
+                            except ValueError:
+                                count = 0
                             error_counts['fatal_err_cnt'] = count
                             total_errors += count
                         elif 'DME Link Startup errors' in line:
-                            count = int(line.split(':')[-1].strip())
+                            try:
+                                count = int(line.split(':')[-1].strip())
+                            except ValueError:
+                                count = 0
                             error_counts['dme_link_startup_err_cnt'] = count
                             total_errors += count
                         elif 'PM Resume errors' in line:
-                            count = int(line.split(':')[-1].strip())
+                            try:
+                                count = int(line.split(':')[-1].strip())
+                            except ValueError:
+                                count = 0
                             error_counts['pm_resume_err_cnt'] = count
                             total_errors += count
                         elif 'PM Suspend errors' in line:
-                            count = int(line.split(':')[-1].strip())
+                            try:
+                                count = int(line.split(':')[-1].strip())
+                            except ValueError:
+                                count = 0
                             error_counts['pm_suspend_err_cnt'] = count
                             total_errors += count
 
@@ -883,14 +1045,14 @@ class Adb(object):
                     logging.info('PM Suspend errors: {0}'.format(pm_suspend_err))
 
                     if total_errors > 0:
-                        logging.error('QLI target has errors detected - Total: {0}'.format(total_errors))
+                        logging.error('UFS error is detected - Total: {0}'.format(total_errors))
                         return 1
                     else:
-                        logging.info('QLI target - No errors detected')
+                        logging.info('No UFS errors detected')
                         return 0
 
                 except Exception as e:
-                    logging.warning('Error parsing QLI stats: {0}'.format(str(e)))
+                    logging.warning('Error parsing error stats: {0}'.format(str(e)))
                     return 0
             else:
                 show_hba = {}
@@ -918,6 +1080,28 @@ class Adb(object):
                     return 0
 
         return 0
+
+    def _flash_read_err_hist(self):
+        if self.ufs_err_hist_path is None:
+            ufs_err_hist_paths = [
+                '/sys/devices/platform/soc/1d84000.ufshc/qcom/err_hist',
+                '/sys/devices/platform/soc/4804000.ufshc/qcom/err_hist',
+                '/sys/bus/platform/devices/1d84000.ufshc/qcom/err_hist',
+                '/sys/bus/platform/devices/4804000.ufshc/qcom/err_hist',
+            ]
+            for err_hist_path in ufs_err_hist_paths:
+                res, out = self.shell('ls {0}'.format(err_hist_path))
+                if res == 0 and 'No such file' not in out and 'err_hist' in out:
+                    self.ufs_err_hist_path = err_hist_path
+                    logging.info('Found UFS err_hist at "{0}"'.format(self.ufs_err_hist_path))
+                    break
+
+        if self.ufs_err_hist_path is not None:
+            res, out = self.cat(self.ufs_err_hist_path)
+            if res == 0:
+                logging.info('err_hist:\n{0}'.format(out))
+            else:
+                logging.warning('Failed to read err_hist from {0}'.format(self.ufs_err_hist_path))
 
     def _flash_check_ber_exceeded(self):
         ber_exceeded_paths = ["/sys/bus/platform/devices/1d84000.ufshc/qcom/",
@@ -961,6 +1145,7 @@ class Adb(object):
                              "/sys/kernel/debug/4804000.ufshc/",
                              "/sys/kernel/debug/ufshcd0/",
                              "/sys/kernel/debug/ufshcd/1d84000.ufs/", # Changes for QLI
+                             "/sys/kernel/debug/ufshcd/1d84000.ufshc/", # Changes for Upstream Kernel
                              "/sys/kernel/debug/ufshcd/1d44000.ufshc/", # Changes for QLI
                          ]
                 for err_state_dir in ufs_paths:
@@ -970,12 +1155,10 @@ class Adb(object):
                         logging.info('Found valid UFS error state at "{0}'.format(self.ufs_err_state_path))
                         break
 
-                    # Changes for QLI
-                    if self.QLI_target:
-                        if res == 0 and 'saved_err' in out:
-                            self.ufs_err_state_path = '{0}saved_err'.format(err_state_dir)
-                            logging.info('Found valid UFS error state at "{0}'.format(self.ufs_err_state_path))
-                            break
+                    if res == 0 and 'saved_err' in out:
+                        self.ufs_err_state_path = '{0}saved_err'.format(err_state_dir)
+                        logging.info('Found valid UFS error state at "{0}'.format(self.ufs_err_state_path))
+                        break
 
             if self.build_type != BUILD_TYPE_LC:
                 res, out = self.cat(self.ufs_err_state_path)
@@ -1001,6 +1184,18 @@ class Adb(object):
                 res = self._flash_check_error_count()
                 if res != 0:
                     out = "1"
+
+            fec_err_cnt = self.get_pa_tfs_fec_error_count()
+            if fec_err_cnt is not None:
+                logging.info("Local PA_TFS_FECErrorCount = {0}, Peer PA_TFS_FECErrorCount = {1}".format(
+                    fec_err_cnt['local'], fec_err_cnt['peer']))
+                if (fec_err_cnt['local'] is not None and fec_err_cnt['local'] > 0) or \
+                   (fec_err_cnt['peer'] is not None and fec_err_cnt['peer'] > 0):
+                    logging.error("PA_TFS_FECErrorCount (local={0}, peer={1}) > 0".format(
+                        fec_err_cnt['local'], fec_err_cnt['peer']))
+                    out = "1"
+
+            self._flash_read_err_hist()
 
         elif 'emmc' in out:
 
@@ -1035,7 +1230,111 @@ class Adb(object):
                     out = "1"
                     logging.error('Failed to get the eMMC flash error state.')
 
+        elif 'nvme' in out:
+
+            ctrl = self._get_nvme_controller()
+            if ctrl == None:
+                out = "1"
+                logging.error('Failed to find a valid NVMe controller.')
+            else:
+                if self.build_type != BUILD_TYPE_LC:
+                    res, out = self.cat('/sys/class/nvme/{0}/state'.format(ctrl))
+                else: # Running LC
+                    res, out = self.run_command_line_LC('cat /sys/class/nvme/{0}/state'.format(ctrl))
+                    out = out.strip()
+                if res != 0:
+                    out = "1"
+                    logging.error('Failed to get the NVMe flash error state.')
+                elif 'live' in out:
+                    out = "0"
+                else:
+                    logging.error('NVMe device state indicates error: {0}'.format(out))
+                    out = "1"
+
         return out
+
+    def _get_ufs_bsg_path(self):
+        """Find and return the UFS BSG device path, or None if not found."""
+        bsg_paths = ["/dev/ufs-bsg0", "/dev/bsg/ufs-bsg0"]
+        for path in bsg_paths:
+            res, out = self.shell('ls {0}'.format(path))
+            if res == 0 and 'No such file' not in out:
+                logging.info("Found UFS BSG device at {0}".format(path))
+                return path
+        logging.warning("No UFS BSG device found for lsufs")
+        return None
+
+    def get_pa_tfs_fec_error_count(self, test_path=None):
+        """Read PA_TFS_FECErrorCount via lsufs if UniPro >= 3.0.
+        Returns a dict with 'local' and 'peer' FEC error count values, or None if not applicable."""
+
+        bsg_path = self._get_ufs_bsg_path()
+        if bsg_path is None:
+            return None
+
+        if test_path is None:
+            test_path = self.test_path
+        lsufs_path = '{0}/fv_test/lsufs'.format(test_path)
+
+        local_fec_err_cnt = None
+        peer_fec_err_cnt = None
+
+        # Check local end UniPro version via PA_LocalVerInfo (0x15A9)
+        res, out = self.shell('{0} uic --get -i 0x15A9 --local --RX --lane 1 -d {1}'.format(lsufs_path, bsg_path))
+        if res != 0:
+            logging.warning("Failed to read local UniPro version")
+        else:
+            match = re.search(r'=\s*0[xX]([0-9a-fA-F]+)', out)
+            if match is None:
+                logging.warning("Failed to parse local UniPro version from: {0}".format(out))
+            else:
+                local_ver_info = int(match.group(1), 16)
+                local_unipro_ver = local_ver_info & 0xF
+                logging.info("PA_LocalVerInfo (local) = 0x{0:04x}".format(local_ver_info))
+                if local_unipro_ver >= 7:
+                    res, out = self.shell('{0} uic --get -i 0x15C3 --local --RX --lane 1 -d {1}'.format(lsufs_path, bsg_path))
+                    if res != 0:
+                        logging.warning("Failed to read PA_TFS_FECErrorCount (local)")
+                    else:
+                        match = re.search(r'=\s*0[xX]([0-9a-fA-F]+)', out)
+                        if match is None:
+                            logging.warning("Failed to parse PA_TFS_FECErrorCount (local) from: {0}".format(out))
+                        else:
+                            local_fec_err_cnt = int(match.group(1), 16)
+                            logging.info("PA_TFS_FECErrorCount (local) = {0}".format(local_fec_err_cnt))
+                else:
+                    logging.debug("PA_LocalVerInfo (local) {0} < 7, skip local PA_TFS_FECErrorCount".format(local_unipro_ver))
+
+        # Check peer end UniPro version via PA_LocalVerInfo (0x15A9) with --peer
+        res, out = self.shell('{0} uic --get -i 0x15A9 --peer --RX --lane 1 -d {1}'.format(lsufs_path, bsg_path))
+        if res != 0:
+            logging.warning("Failed to read peer UniPro version")
+        else:
+            match = re.search(r'=\s*0[xX]([0-9a-fA-F]+)', out)
+            if match is None:
+                logging.warning("Failed to parse peer UniPro version from: {0}".format(out))
+            else:
+                peer_ver_info = int(match.group(1), 16)
+                peer_unipro_ver = peer_ver_info & 0xF
+                logging.info("PA_LocalVerInfo (peer) = 0x{0:04x}".format(peer_ver_info))
+                if peer_unipro_ver >= 7:
+                    res, out = self.shell('{0} uic --get -i 0x15C3 --peer --RX --lane 1 -d {1}'.format(lsufs_path, bsg_path))
+                    if res != 0:
+                        logging.warning("Failed to read PA_TFS_FECErrorCount (peer)")
+                    else:
+                        match = re.search(r'=\s*0[xX]([0-9a-fA-F]+)', out)
+                        if match is None:
+                            logging.warning("Failed to parse PA_TFS_FECErrorCount (peer) from: {0}".format(out))
+                        else:
+                            peer_fec_err_cnt = int(match.group(1), 16)
+                            logging.info("PA_TFS_FECErrorCount (peer) = {0}".format(peer_fec_err_cnt))
+                else:
+                    logging.debug("PA_LocalVerInfo (peer) {0} < 7, skip peer PA_TFS_FECErrorCount".format(peer_unipro_ver))
+
+        if local_fec_err_cnt is None and peer_fec_err_cnt is None:
+            return None
+
+        return {'local': local_fec_err_cnt, 'peer': peer_fec_err_cnt}
 
     def flash_main_partition_size(self):
         ''' Get the main partition size '''
@@ -1044,6 +1343,13 @@ class Adb(object):
         out = self.get_bootdevice_type()
         if 'ufs' in out:
             res, out = self.cat('/sys/bus/scsi/devices/0:0:0:0/block/sda/size')
+        elif 'nvme' in out:
+            ctrl = self._get_nvme_controller()
+            if ctrl != None:
+                if self.build_type != BUILD_TYPE_LC:
+                    res, out = self.cat('/sys/block/{0}n1/size'.format(ctrl))
+                else:
+                    res, out = self.run_command_line_LC('cat /sys/block/{0}n1/size'.format(ctrl))
         elif 'emmc':
             if self.build_type != BUILD_TYPE_LC:
                 res, out = self.cat('/sys/block/mmcblk0/size')
@@ -1101,60 +1407,28 @@ class Adb(object):
 
     def data_partition(self):
         ''' Gets the size of FS on test path '''
-        # It is possible that df command will fail, it is observed in LE targets.
-        # Disabling exception before running the command.
-        self.exception_on_command(False)
-
-        if(self.QLI_target):
-            result, out = self.shell("df {}".format(self.test_path))
-            if result == 0:
-                line = out.split("\n")
-                disk = line[1].split()
-                disk_name = disk[0].split("/")[-1]
-                self.mount = disk[0]
-                return (disk_name,disk[1])
-
-        result, out = self.shell("df -Pk")
-        self.exception_on_command(True)
-
         disk_name = "NONE"
         disk = []
 
-        if result == 0:
-            lines = out.split("\n")
-            for line in lines:
-                if "userdata" in line:
-                    udata = line.split()[0]
-                    res, out = self.shell('ls --color=none -l {0}'.format(udata))
-                    out = out.rstrip("\n")
+        # It is possible that df command will fail, it is observed in LE targets.
+        # Disabling exception before running the command.
+        self.exception_on_command (False)
+        result, out = self.shell("df -Pk {}".format(self.test_path))
+        self.exception_on_command (True)
+        if result == 0 and out:
+            line = out.split("\n")
+            disk = line[1].split()
+            self.mount = disk[0]
+            if "/dev/disk/by-partlabel/rootfs" in disk[0] or "/dev/block/bootdevice/by-name/userdata" in disk[0]:
+                res, out = self.shell("readlink -f {}".format(disk[0]))
+                if res == 0 and out:
                     disk_name = out.split("/")[-1]
-                    disk = line.split()
-                    self.mount = "userdata"
-                elif "/data" in line:
-                    disk = line.split()
-                    disk_name = disk[0].split("/")[-1]
-                    self.mount = "/data"
-                elif " /mnt/stateful_partition" in line:
-                    disk = line.split()
-                    disk_name = disk[0].split("/")[-1]
-                    self.mount = "/mnt/stateful_partition"
-                    break
-        else:
-            # For recent LE targets, data partitions are mounted over overlay partition
-            # Below code will first find data mount point and then check if it is on overlay.
-            # Overlay mount will be on the block device, find the block device.
-            result, out = self.shell("df -Pk /data")
-            lines = out.split("\n")
-            for line in lines:
-                if "/data" in line:
-                    ''' Format: Filesystem           1k-blocks     Used Available Use% Mounted on'''
-                    disk = line.split()
-                    if disk[0] != "overlay":
-                        disk_name = disk[0].split("/")[-1]
-                    else:
-                        disk_name = disk[0]
-                    self.mount = "/data"
+            elif disk[0] == "overlay":
+                disk_name = disk[0]
+            else:
+                disk_name = disk[0].split("/")[-1]
 
+        # For recent LE targets, data partitions are mounted over overlay partition
         # If the disk_name is overlay then we need to find the block device where it is mounted.
         # We can use proc FS to get mount points and then parse for overlay.
         if disk_name == "overlay":
@@ -1166,8 +1440,12 @@ class Adb(object):
                     disk_name = line.split()[0].split("/")[-1]
                     break
 
-        logging.info("disk_name: %s, disk: %s", disk, disk_name)
-        return (disk_name,disk[1])
+        if disk_name != 'NONE':
+            self.mount = disk_name + " "
+            logging.info("disk_name: %s, disk: %s", disk_name, disk)
+            return (disk_name,disk[1])
+
+        return ('NONE', 'NONE')
 
     def data_partition_size(self, name):
         ''' Gets the /data/ partition size '''
@@ -1181,6 +1459,15 @@ class Adb(object):
                 disk = name[:-2]
             else:
                 disk = name[:-1]
+            path = "/sys/block/" + disk + "/" + name + "/size"
+        elif self.bootdevice == "nvme":
+            # NVMe partitions are named like "nvme0n1p24"; the parent block
+            # device is the namespace "nvme0n1" (strip the "p<N>" suffix).
+            match = re.match(r'(nvme\d+n\d+)p\d+$', name)
+            if match:
+                disk = match.group(1)
+            else:
+                disk = name
             path = "/sys/block/" + disk + "/" + name + "/size"
         res, size = self.cat(path)
         return size
@@ -1201,13 +1488,20 @@ class Adb(object):
 
         # In recent LE SPs, data partition is mounted with noexec option.
         # check if it is set and remove it to run flashval.
+        # Also, if the partition is ext4, ensure discard is enabled.
         result, out = self.shell("cat /proc/mounts")
         lines = out.split("\n")
+
         for line in lines:
-            if self.mount in line:
+            if self.mount != 'NONE' and self.mount in line:
                 if "noexec" in line:
                     result, out = self.shell("mount -o remount,exec " + self.mount)
                     if result != 0:
                         logging.error("Remount failed with exec flag on " + self.mount + " mountpoint")
                         return 1
+                    logging.info("Remounted " + self.mount + " with exec option")
+                if "ext4" in line and "discard" not in line:
+                    logging.error("Partition " + line.split()[1] + " is mounted as ext4 without the discard option; Test cannot continue!")
+                    return 1
+
         return 0
